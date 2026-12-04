@@ -1,0 +1,90 @@
+:root {
+  /* Core dark charcoal surfaces */
+  --bg-canvas: #0d0f13;
+  --bg-panel: #14171d;
+  --bg-elevated: #1b1f27;
+  --bg-hover: #212631;
+  --bg-pixel-well: #0b0d11;
+
+  /* Text hierarchy */
+  --text-primary: #f2f4f8;
+  --text-secondary: #a4acb9;
+  --text-muted: #707887;
+
+  /* Soft subtle borders */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  /* Mint-green character palette (constant across all themes) */
+  --mint-primary: #b8f2df;
+  --mint-highlight: #d7fbf0;
+  --mint-shadow: #8ed7c0;
+  --mint-blush: #f2a3aa;
+  --mint-soft: rgba(184, 242, 223, 0.12);
+  --mint-border: rgba(184, 242, 223, 0.3);
+
+  /* Default fallback accent (overridden by data-theme) */
+  --accent: #4da6ff;
+  --accent-hover: #6bb7ff;
+  --accent-soft: rgba(77, 166, 255, 0.14);
+  --accent-border: rgba(77, 166, 255, 0.34);
+  --accent-glow: rgba(77, 166, 255, 0.2);
+  --accent-contrast: #07131f;
+
+  /* Typography & Radii */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-pixel: 'Silkscreen', 'JetBrains Mono', monospace;
+
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+
+  --shadow-soft: 0 10px 30px rgba(0, 0, 0, 0.32);
+  --shadow-card: 0 4px 18px rgba(0, 0, 0, 0.22);
+
+  --sidebar-width: 248px;
+  --transition-theme: 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  --transition-ui: 0.2s ease;
+}
+
+/* Morning: 5:00 AM - 11:59 AM -> Blue */
+[data-theme='morning'] {
+  --accent: #4da6ff;
+  --accent-hover: #70b8ff;
+  --accent-soft: rgba(77, 166, 255, 0.14);
+  --accent-border: rgba(77, 166, 255, 0.36);
+  --accent-glow: rgba(77, 166, 255, 0.22);
+  --accent-contrast: #07131f;
+}
+
+/* Afternoon: 12:00 PM - 4:59 PM -> Yellow */
+[data-theme='afternoon'] {
+  --accent: #f5c542;
+  --accent-hover: #f9d46a;
+  --accent-soft: rgba(245, 197, 66, 0.14);
+  --accent-border: rgba(245, 197, 66, 0.36);
+  --accent-glow: rgba(245, 197, 66, 0.2);
+  --accent-contrast: #1a1403;
+}
+
+/* Evening: 5:00 PM - 8:59 PM -> Orange */
+[data-theme='evening'] {
+  --accent: #ff8a3d;
+  --accent-hover: #ffa366;
+  --accent-soft: rgba(255, 138, 61, 0.15);
+  --accent-border: rgba(255, 138, 61, 0.36);
+  --accent-glow: rgba(255, 138, 61, 0.22);
+  --accent-contrast: #1d0d02;
+}
+
+/* Night: 9:00 PM - 4:59 AM -> Red */
+[data-theme='night'] {
+  --accent: #f25c66;
+  --accent-hover: #f77c84;
+  --accent-soft: rgba(242, 92, 102, 0.15);
+  --accent-border: rgba(242, 92, 102, 0.36);
+  --accent-glow: rgba(242, 92, 102, 0.22);
+  --accent-contrast: #1f0508;
+}
