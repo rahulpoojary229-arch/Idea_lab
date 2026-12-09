@@ -1,8 +1,12 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStudioServer } from './app.js';
+import { loadLocalEnv } from './loadEnv.js';
 
 const serverDirectory = dirname(fileURLToPath(import.meta.url));
+const projectRoot = dirname(serverDirectory);
+loadLocalEnv(projectRoot);
+
 const databasePath =
   process.env.DATABASE_PATH || join(serverDirectory, 'data', 'pixel-cat-studio.sqlite');
 const port = Number(process.env.PORT || 3001);
