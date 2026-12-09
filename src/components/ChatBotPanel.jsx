@@ -28,12 +28,6 @@ const MAX_IMAGE_DIMENSION = 2048;
 const MAX_HISTORY_MESSAGES = 20;
 const MAX_HISTORY_CHARS = 24_000;
 
-const QUICK_PROMPTS = [
-  'Explain this step-by-step',
-  'Check my math solution',
-  'Debug this code error',
-];
-
 function createInitialMessages() {
   return [
     {
@@ -700,21 +694,6 @@ export default function ChatBotPanel({ isOpen, onClose }) {
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Quick Study Prompts */}
-      <div className="chatbot-prompts">
-        {QUICK_PROMPTS.map((prompt) => (
-          <button
-            key={prompt}
-            type="button"
-            className="prompt-chip"
-            onClick={() => setInputText(prompt)}
-            disabled={isReplying}
-          >
-            {prompt}
-          </button>
-        ))}
-      </div>
-
       {/* Pending Attachments Strip */}
       {pendingAttachments.length > 0 && (
         <div className="pending-attachments-bar">
@@ -737,14 +716,6 @@ export default function ChatBotPanel({ isOpen, onClose }) {
           ))}
         </div>
       )}
-
-      <p style={{ fontSize: 11.5, color: 'var(--text-secondary)', margin: '8px 0' }}>
-        PNG/JPEG images are sent to Gemini only when you press Send. Do not share
-        sensitive, confidential, personal, private, or copyrighted content.
-        Free-tier content + responses may improve Google products; human review
-        may be possible. Chat stays in browser memory. Clear Chat clears local
-        history but cannot erase content already sent to Gemini.
-      </p>
 
       {/* Composer Toolbar & Input */}
       <form className="chatbot-composer" onSubmit={handleSendMessage}>

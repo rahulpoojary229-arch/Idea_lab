@@ -17,12 +17,23 @@ export function serializeAttachment(attachment) {
 }
 
 export async function sendChatMessage({ message, attachments = [], history = [] }, { signal } = {}) {
-  const response = await fetch(`${API_BASE}/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, attachments, history }),
-    signal,
-  });
+  let response;
+  try {
+    response = await fetch(`${API_BASE}/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, attachments, history }),
+      signal,
+    });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    const networkError = new Error(
+      'Could not reach chatbot backend. Start `npm run server`, verify `/api/health`, and check `VITE_API_BASE_URL`.'
+    );
+    networkError.code = 'network_error';
+    networkError.retryable = true;
+    throw networkError;
+  }
 
   const result = await response.json().catch(() => null);
   if (!response.ok) {

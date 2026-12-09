@@ -167,6 +167,26 @@ test('verifies live UI, backend API, and SQLite persistence', async ({ page }) =
   expect(pageErrors).toEqual([]);
 });
 
+test('removes pre-composer prompts/privacy lines and explains backend network failures', async ({ page }) => {
+  await page.route('**/api/chat', async (route) => route.abort());
+
+  await page.goto('/');
+  await page.locator('.sidebar').getByRole('button', { name: 'Doubt Chat' }).click();
+  const chat = page.locator('.chatbot-panel');
+  await expect(chat).toBeVisible();
+
+  await expect(chat.getByRole('button', { name: 'Explain this step-by-step' })).toHaveCount(0);
+  await expect(chat.getByRole('button', { name: 'Check my math solution' })).toHaveCount(0);
+  await expect(chat.getByRole('button', { name: 'Debug this code error' })).toHaveCount(0);
+  await expect(chat.getByText(/PNG\/JPEG images are sent to Gemini only when you press Send/)).toHaveCount(0);
+  await expect(chat.getByText(/Free-tier content \+ responses may improve Google products/)).toHaveCount(0);
+
+  await chat.getByPlaceholder('Ask your doubt or describe the photo...').fill('hello');
+  await chat.getByRole('button', { name: 'Send doubt' }).click();
+  await expect(chat.getByRole('alert').filter({ hasText: 'Could not reach chatbot backend.' })).toBeVisible();
+  await expect(chat.getByRole('alert').filter({ hasText: '/api/health' })).toBeVisible();
+});
+
 test('shows provider errors and retries without duplicating the user message', async ({ page }) => {
   let attempts = 0;
   await page.route('**/api/chat', async (route) => {
