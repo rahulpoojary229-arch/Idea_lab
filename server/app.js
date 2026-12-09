@@ -7,6 +7,7 @@ import {
 import { HttpError } from './errors.js';
 import { validateChatRequest } from './chatValidation.js';
 import { generateGeminiReply, generateLocalReply } from './gemini.js';
+import { generateManusReply } from './manus.js';
 
 const JSON_BODY_LIMIT = 1024 * 1024;
 
@@ -156,6 +157,8 @@ async function handleRequest(req, res, database) {
       result = generateLocalReply(validated);
     } else if (provider === 'gemini') {
       result = await generateGeminiReply(validated);
+    } else if (provider === 'manus') {
+      result = await generateManusReply(validated);
     } else {
       throw new HttpError(503, 'Chatbot provider is not configured.', 'provider_not_configured');
     }

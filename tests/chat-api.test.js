@@ -57,6 +57,33 @@ test('POST /api/chat uses explicitly selected local provider and validates reque
   }
 });
 
+test('POST /api/chat routes CHATBOT_PROVIDER=manus and requires Manus key', async () => {
+  const previousProvider = process.env.CHATBOT_PROVIDER;
+  const previousKey = process.env.MANUS_API_KEY;
+  process.env.CHATBOT_PROVIDER = 'manus';
+  process.env.MANUS_API_KEY = '';
+  const server = createStudioServer(':memory:');
+  const baseUrl = await listen(server);
+
+  try {
+    const response = await fetch(`${baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'hello' }),
+    });
+    assert.equal(response.status, 503);
+    const body = await response.json();
+    assert.equal(body.code, 'provider_not_configured');
+    assert.ok(!JSON.stringify(body).includes('test-key'));
+  } finally {
+    await close(server);
+    if (previousProvider == null) delete process.env.CHATBOT_PROVIDER;
+    else process.env.CHATBOT_PROVIDER = previousProvider;
+    if (previousKey == null) delete process.env.MANUS_API_KEY;
+    else process.env.MANUS_API_KEY = previousKey;
+  }
+});
+
 test('POST /api/chat returns explicit provider-not-configured when Gemini key is absent', async () => {
   const previousProvider = process.env.CHATBOT_PROVIDER;
   const previousKey = process.env.GEMINI_API_KEY;

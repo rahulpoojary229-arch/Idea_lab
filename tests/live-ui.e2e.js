@@ -167,6 +167,19 @@ test('verifies live UI, backend API, and SQLite persistence', async ({ page }) =
   expect(pageErrors).toEqual([]);
 });
 
+test('Doubt Chat renders Manus provider responses', async ({ page }) => {
+  await page.route('**/api/chat', async (route) => {
+    await route.fulfill({ json: { reply: 'Manus answer', provider: 'manus', agentProfile: 'lite' } });
+  });
+
+  await page.goto('/');
+  await page.locator('.sidebar').getByRole('button', { name: 'Doubt Chat' }).click();
+  const chat = page.locator('.chatbot-panel');
+  await chat.getByPlaceholder('Ask your doubt or describe the photo...').fill('hello');
+  await chat.getByRole('button', { name: 'Send doubt' }).click();
+  await expect(chat.locator('.chat-bubble.bot').filter({ hasText: 'Manus answer' })).toBeVisible();
+});
+
 test('removes pre-composer prompts/privacy lines and explains backend network failures', async ({ page }) => {
   await page.route('**/api/chat', async (route) => route.abort());
 

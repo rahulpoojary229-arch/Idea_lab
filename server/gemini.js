@@ -4,7 +4,7 @@ import { generateTutorReply } from '../src/utils/tutorResponder.js';
 
 const DEFAULT_MODEL = 'gemini-4-hydrogen';
 
-const SYSTEM_INSTRUCTION = `
+export const SYSTEM_INSTRUCTION = `
 You are Mint Cat, a careful study assistant.
 
 Help with concepts, math, code, diagrams, science, and reading.
