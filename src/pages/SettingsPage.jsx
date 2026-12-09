@@ -145,8 +145,12 @@ export default function SettingsPage({ theme, now }) {
             <h3 className="section-title">Application Information</h3>
           </div>
           <p className="page-subtitle" style={{ marginTop: 0 }}>
-            Pixel Cat Studio runs entirely in your browser using React state and
-            live local clock detection. No backend or external APIs are used.
+            Pixel Cat Studio saves journal notes, favourites, and activity to
+            SQLite through a local backend. Live clock detection uses your device.
+            Chat stays in browser memory. When enabled, text + attached PNG/JPEG
+            images are sent to Gemini 4 Hydrogen only after you press Send.
+            No app login/paywall. Free-tier provider quota, privacy, region,
+            eligibility, and data-use terms apply. No sensitive information.
           </p>
 
           <div className="app-info-grid">

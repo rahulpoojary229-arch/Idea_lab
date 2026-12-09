@@ -10,19 +10,23 @@ import GalleryPage from './pages/GalleryPage';
 import SettingsPage from './pages/SettingsPage';
 import { getThemeForDate } from './utils/timeTheme';
 import {
-  INITIAL_JOURNAL_ENTRIES,
-  INITIAL_GALLERY_ITEMS,
-  INITIAL_ACTIVITIES,
-} from './data/initialData';
+  createJournalEntry,
+  deleteJournalEntry,
+  loadStudioState,
+  toggleGalleryLike,
+  updateJournalEntry,
+} from './utils/studioApi';
 
 export default function App() {
   const [activePage, setActivePage] = useState('home');
   const [now, setNow] = useState(() => new Date());
-  const [entries, setEntries] = useState(INITIAL_JOURNAL_ENTRIES);
-  const [galleryItems, setGalleryItems] = useState(INITIAL_GALLERY_ITEMS);
-  const [activities, setActivities] = useState(INITIAL_ACTIVITIES);
+  const [entries, setEntries] = useState([]);
+  const [galleryItems, setGalleryItems] = useState([]);
+  const [activities, setActivities] = useState([]);
   const [isQuickNoteOpen, setIsQuickNoteOpen] = useState(false);
   const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const theme = getThemeForDate(now);
 
@@ -39,58 +43,79 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', theme.id);
   }, [theme.id]);
 
-  const pushActivity = (type, text) => {
-    setActivities((prev) => [
-      {
-        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        type,
-        text,
-        timestamp: new Date().toISOString(),
-      },
-      ...prev,
-    ]);
+  const applyState = (state) => {
+    setEntries(state.entries || []);
+    setGalleryItems(state.galleryItems || []);
+    setActivities(state.activities || []);
   };
 
-  const handleAddEntry = ({ title, content, tag }) => {
-    const newEntry = {
-      id: `entry-${Date.now()}`,
-      title,
-      content,
-      tag,
-      createdAt: new Date().toISOString(),
+  useEffect(() => {
+    let cancelled = false;
+
+    async function hydrate() {
+      try {
+        const state = await loadStudioState();
+        if (!cancelled) applyState(state);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Could not load saved data.');
+        }
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    }
+
+    hydrate();
+    return () => {
+      cancelled = true;
     };
-    setEntries((prev) => [newEntry, ...prev]);
-    pushActivity('journal', `Added note "${title}"`);
-  };
+  }, []);
 
-  const handleDeleteEntry = (entryId) => {
-    const target = entries.find((item) => item.id === entryId);
-    setEntries((prev) => prev.filter((item) => item.id !== entryId));
-    if (target) {
-      pushActivity('journal', `Deleted note "${target.title}"`);
+  const handleAddEntry = async ({ title, content, tag }) => {
+    try {
+      setError('');
+      const state = await createJournalEntry({ title, content, tag });
+      applyState(state);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save journal note.');
+      return false;
     }
   };
 
-  const handleToggleLike = (artId) => {
-    const target = galleryItems.find((item) => item.id === artId);
-    setGalleryItems((prev) =>
-      prev.map((item) => {
-        if (item.id !== artId) return item;
-        const nextLiked = !item.liked;
-        return {
-          ...item,
-          liked: nextLiked,
-          likes: nextLiked ? item.likes + 1 : item.likes - 1,
-        };
-      })
-    );
-    if (target) {
-      pushActivity(
-        'gallery',
-        target.liked
-          ? `Removed "${target.title}" from favourites`
-          : `Favourited "${target.title}" in Gallery`
-      );
+  const handleUpdateEntry = async (entryId, updates) => {
+    try {
+      setError('');
+      const state = await updateJournalEntry(entryId, updates);
+      applyState(state);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update journal note.');
+      return false;
+    }
+  };
+
+  const handleDeleteEntry = async (entryId) => {
+    try {
+      setError('');
+      const state = await deleteJournalEntry(entryId);
+      applyState(state);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete journal note.');
+      return false;
+    }
+  };
+
+  const handleToggleLike = async (artId) => {
+    try {
+      setError('');
+      const state = await toggleGalleryLike(artId);
+      applyState(state);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update favourite.');
+      return false;
     }
   };
 
@@ -120,36 +145,50 @@ export default function App() {
       />
 
       <main className="app-main">
-        {activePage === 'home' && (
-          <HomePage
-            theme={theme}
-            now={now}
-            entries={entries}
-            galleryItems={galleryItems}
-            activities={activities}
-            onNavigate={handleNavigate}
-            onOpenQuickNote={() => setIsQuickNoteOpen(true)}
-          />
+        {error && (
+          <div className="studio-card" role="alert" style={{ marginBottom: 16 }}>
+            {error}
+          </div>
         )}
+        {isLoading && !error ? (
+          <div className="studio-card" role="status">
+            Loading saved studio…
+          </div>
+        ) : (
+          <>
+            {activePage === 'home' && (
+              <HomePage
+                theme={theme}
+                now={now}
+                entries={entries}
+                galleryItems={galleryItems}
+                activities={activities}
+                onNavigate={handleNavigate}
+                onOpenQuickNote={() => setIsQuickNoteOpen(true)}
+              />
+            )}
 
-        {activePage === 'journal' && (
-          <JournalPage
-            entries={entries}
-            onAddEntry={handleAddEntry}
-            onDeleteEntry={handleDeleteEntry}
-            onNavigateHome={() => handleNavigate('home')}
-          />
-        )}
+            {activePage === 'journal' && (
+              <JournalPage
+                entries={entries}
+                onAddEntry={handleAddEntry}
+                onUpdateEntry={handleUpdateEntry}
+                onDeleteEntry={handleDeleteEntry}
+                onNavigateHome={() => handleNavigate('home')}
+              />
+            )}
 
-        {activePage === 'gallery' && (
-          <GalleryPage
-            galleryItems={galleryItems}
-            onToggleLike={handleToggleLike}
-          />
-        )}
+            {activePage === 'gallery' && (
+              <GalleryPage
+                galleryItems={galleryItems}
+                onToggleLike={handleToggleLike}
+              />
+            )}
 
-        {activePage === 'settings' && (
-          <SettingsPage theme={theme} now={now} />
+            {activePage === 'settings' && (
+              <SettingsPage theme={theme} now={now} />
+            )}
+          </>
         )}
       </main>
 

@@ -7,21 +7,39 @@ export default function QuickNoteModal({ isOpen, onClose, onAddEntry }) {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [tag, setTag] = useState('Daily');
+  const [formError, setFormError] = useState('');
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (!title.trim() && !content.trim()) return;
-    onAddEntry({
-      title: title.trim() || 'Quick Studio Note',
-      content: content.trim() || title.trim(),
-      tag,
-    });
+  const resetForm = () => {
     setTitle('');
     setContent('');
     setTag('Daily');
+    setFormError('');
+  };
+
+  const handleClose = () => {
+    resetForm();
     onClose();
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!title.trim() && !content.trim()) {
+      setFormError('Add a title or note body.');
+      return;
+    }
+
+    setFormError('');
+    const saved = await onAddEntry({
+      title: title.trim(),
+      content: content.trim(),
+      tag,
+    });
+    if (saved) {
+      resetForm();
+      onClose();
+    }
   };
 
   return (
@@ -30,7 +48,7 @@ export default function QuickNoteModal({ isOpen, onClose, onAddEntry }) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="quick-note-title"
-      onClick={onClose}
+      onClick={handleClose}
     >
       <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
@@ -40,7 +58,7 @@ export default function QuickNoteModal({ isOpen, onClose, onAddEntry }) {
           <button
             type="button"
             className="icon-close-btn"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Close quick note modal"
           >
             <X size={18} />
@@ -73,7 +91,6 @@ export default function QuickNoteModal({ isOpen, onClose, onAddEntry }) {
               placeholder="Write a quick thought for your studio journal..."
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              required
             />
           </div>
 
@@ -93,8 +110,14 @@ export default function QuickNoteModal({ isOpen, onClose, onAddEntry }) {
             </div>
           </div>
 
+          {formError && (
+            <p role="alert" style={{ marginTop: 0 }}>
+              {formError}
+            </p>
+          )}
+
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-            <button type="button" className="btn btn-ghost" onClick={onClose}>
+            <button type="button" className="btn btn-ghost" onClick={handleClose}>
               Cancel
             </button>
             <button type="submit" className="btn btn-accent">

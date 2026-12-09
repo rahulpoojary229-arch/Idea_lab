@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Heart, Maximize2, X } from 'lucide-react';
 import PixelCat from '../components/PixelCat';
 import PixelFrame from '../components/PixelFrame';
@@ -14,6 +14,17 @@ export default function GalleryPage({ galleryItems, onToggleLike }) {
 
   const likedCount = galleryItems.filter((item) => item.liked).length;
   const selectedArt = galleryItems.find((item) => item.id === selectedArtId);
+
+  useEffect(() => {
+    if (!selectedArtId) return;
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setSelectedArtId(null);
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [selectedArtId]);
 
   return (
     <div className="page-container">

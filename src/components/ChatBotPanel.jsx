@@ -13,18 +13,20 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import PixelCat from './PixelCat';
-import { generateTutorReply } from '../utils/tutorResponder';
 import { formatEntryTimestamp } from '../utils/timeTheme';
+import {
+  dataUrlToInlineImage,
+  sendChatMessage,
+  serializeAttachment,
+} from '../utils/chatApi';
 
-const INITIAL_MESSAGES = [
-  {
-    id: 'msg-welcome',
-    sender: 'bot',
-    text: 'Hi! I am Mint Cat, your study buddy. Snap a photo of your notebook, upload an image, or share your screen to ask any doubt!',
-    attachments: [],
-    timestamp: new Date().toISOString(),
-  },
-];
+const MAX_MESSAGE_CHARS = 4000;
+const MAX_ATTACHMENTS = 4;
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_TOTAL_IMAGE_BYTES = 12 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION = 2048;
+const MAX_HISTORY_MESSAGES = 20;
+const MAX_HISTORY_CHARS = 24_000;
 
 const QUICK_PROMPTS = [
   'Explain this step-by-step',
@@ -32,50 +34,173 @@ const QUICK_PROMPTS = [
   'Debug this code error',
 ];
 
+function createInitialMessages() {
+  return [
+    {
+      id: 'msg-welcome',
+      sender: 'bot',
+      text: 'Hi! I am Mint Cat, your study buddy. Snap photos, upload PNG/JPEG images, or share screen snapshots. Chat stays in memory.',
+      attachments: [],
+      timestamp: new Date().toISOString(),
+    },
+  ];
+}
+
+function newId(prefix) {
+  return `${prefix}-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+}
+
+function trimConversation(messages) {
+  return messages.slice(-MAX_HISTORY_MESSAGES);
+}
+
+function decodedBase64Length(data) {
+  const normalized = data.replace(/=+$/, '');
+  return Math.floor((normalized.length * 3) / 4);
+}
+
+function dataUrlByteLength(dataUrl) {
+  try {
+    return decodedBase64Length(dataUrlToInlineImage(dataUrl).data);
+  } catch {
+    return 0;
+  }
+}
+
+function attachmentByteLength(attachment) {
+  try {
+    return decodedBase64Length(dataUrlToInlineImage(attachment.dataUrl).data);
+  } catch {
+    return 0;
+  }
+}
+
+function currentImageBytes(attachments) {
+  return attachments.reduce((sum, attachment) => sum + attachmentByteLength(attachment), 0);
+}
+
+function renderScaledCanvas(source, sourceWidth, sourceHeight, mimeType = 'image/png') {
+  if (!sourceWidth || !sourceHeight) throw new Error('Image frame is not ready.');
+
+  const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(sourceWidth, sourceHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(sourceWidth * scale));
+  canvas.height = Math.max(1, Math.round(sourceHeight * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Image canvas is unavailable.');
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+
+  let outputMimeType = mimeType;
+  let dataUrl = canvas.toDataURL(
+    outputMimeType,
+    outputMimeType === 'image/jpeg' ? 0.92 : undefined
+  );
+
+  if (outputMimeType === 'image/png' && dataUrlByteLength(dataUrl) > MAX_IMAGE_BYTES) {
+    outputMimeType = 'image/jpeg';
+    dataUrl = canvas.toDataURL(outputMimeType, 0.88);
+  }
+
+  if (dataUrlByteLength(dataUrl) > MAX_IMAGE_BYTES) throw new Error('Image is too large.');
+  return dataUrl;
+}
+
+async function imageBlobToDataUrl(blob, mimeType) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+  } catch {
+    bitmap = await createImageBitmap(blob);
+  }
+
+  try {
+    return renderScaledCanvas(bitmap, bitmap.width, bitmap.height, mimeType);
+  } finally {
+    bitmap.close();
+  }
+}
+
+function serializeAttachments(attachments = []) {
+  return attachments.map(serializeAttachment);
+}
+
+function buildProviderHistory(messages) {
+  let totalChars = 0;
+  const selected = [];
+  const maxPrevious = Math.max(0, MAX_HISTORY_MESSAGES - 1);
+
+  for (let index = messages.length - 1; index >= 0 && selected.length < maxPrevious; index--) {
+    const message = messages[index];
+    if (message.error || message.id === 'msg-welcome') continue;
+    const text = message.text || '';
+    if (totalChars + text.length > MAX_HISTORY_CHARS) continue;
+    totalChars += text.length;
+    selected.unshift({
+      sender: message.sender,
+      text,
+      attachments: serializeAttachments(message.attachments || []),
+    });
+  }
+
+  return selected;
+}
+
+function hasImageCapacity(attachments, incomingCount = 1, incomingBytes = 0) {
+  if (attachments.length + incomingCount > MAX_ATTACHMENTS) return false;
+  if (currentImageBytes(attachments) + incomingBytes > MAX_TOTAL_IMAGE_BYTES) return false;
+  return true;
+}
+
+function addAttachment(setPendingAttachments, attachment, pendingAttachments, setStatusNotice) {
+  if (!hasImageCapacity(pendingAttachments, 1, dataUrlByteLength(attachment.dataUrl))) {
+    setStatusNotice({ type: 'error', text: 'Image attachment limit reached or total image size is too large.' });
+    return false;
+  }
+  setPendingAttachments((prev) => [...prev, attachment]);
+  return true;
+}
+
 export default function ChatBotPanel({ isOpen, onClose }) {
-  const [messages, setMessages] = useState(INITIAL_MESSAGES);
+  const [messages, setMessages] = useState(createInitialMessages);
   const [inputText, setInputText] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState([]);
   const [statusNotice, setStatusNotice] = useState(null);
   const [isReplying, setIsReplying] = useState(false);
+  const [canRetry, setCanRetry] = useState(false);
 
-  // Camera state
   const [isCameraOpen, setIsCameraOpen] = useState(false);
   const cameraVideoRef = useRef(null);
   const cameraStreamRef = useRef(null);
 
-  // Screen share state
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const screenVideoRef = useRef(null);
   const screenStreamRef = useRef(null);
 
   const fileInputRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const replyAbortRef = useRef(null);
+  const replyGenerationRef = useRef(0);
+  const failedAttemptRef = useRef(null);
 
-  // Scroll to newest message
   useEffect(() => {
-    if (isOpen) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
+    if (isOpen) messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isOpen]);
 
-  // Attach camera stream once video element mounts
   useEffect(() => {
     if (isCameraOpen && cameraVideoRef.current && cameraStreamRef.current) {
       cameraVideoRef.current.srcObject = cameraStreamRef.current;
     }
   }, [isCameraOpen]);
 
-  // Attach screen stream once video element mounts
   useEffect(() => {
     if (isScreenSharing && screenVideoRef.current && screenStreamRef.current) {
       screenVideoRef.current.srcObject = screenStreamRef.current;
     }
   }, [isScreenSharing]);
 
-  // Cleanup media streams on unmount
   useEffect(() => {
     return () => {
+      cancelPendingReply();
       stopCameraStream();
       stopScreenStream();
     };
@@ -97,13 +222,29 @@ export default function ChatBotPanel({ isOpen, onClose }) {
     setIsScreenSharing(false);
   };
 
+  const cancelPendingReply = () => {
+    replyGenerationRef.current += 1;
+    replyAbortRef.current?.abort();
+    replyAbortRef.current = null;
+    setIsReplying(false);
+  };
+
+  useEffect(() => {
+    if (!isOpen) {
+      cancelPendingReply();
+      stopCameraStream();
+      stopScreenStream();
+    }
+  }, [isOpen]);
+
   const handleOpenCamera = async () => {
     setStatusNotice(null);
+    if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+      setStatusNotice({ type: 'error', text: `Maximum ${MAX_ATTACHMENTS} images per message.` });
+      return;
+    }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setStatusNotice({
-        type: 'info',
-        text: 'Live camera API is unavailable here — use Upload Photo instead.',
-      });
+      setStatusNotice({ type: 'info', text: 'Live camera API is unavailable here — use Upload instead.' });
       fileInputRef.current?.click();
       return;
     }
@@ -116,62 +257,73 @@ export default function ChatBotPanel({ isOpen, onClose }) {
       cameraStreamRef.current = stream;
       setIsCameraOpen(true);
     } catch {
-      setStatusNotice({
-        type: 'info',
-        text: 'Camera access was unavailable or declined. You can still attach a photo using Upload.',
-      });
+      setStatusNotice({ type: 'info', text: 'Camera access was unavailable or declined. Use Upload instead.' });
     }
   };
 
   const handleCaptureCameraPhoto = () => {
     const video = cameraVideoRef.current;
-    if (!video || video.videoWidth === 0) return;
+    if (!video || video.videoWidth === 0) {
+      setStatusNotice({ type: 'error', text: 'Camera image is not ready. Try again.' });
+      return;
+    }
 
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-    const dataUrl = canvas.toDataURL('image/png');
-    setPendingAttachments((prev) => [
-      ...prev,
-      {
-        id: `att-${Date.now()}`,
-        source: 'camera',
-        label: 'Camera Photo',
-        dataUrl,
-      },
-    ]);
-    stopCameraStream();
-    setStatusNotice({
-      type: 'success',
-      text: 'Photo captured! Type your doubt and press Send.',
-    });
+    try {
+      const dataUrl = renderScaledCanvas(video, video.videoWidth, video.videoHeight);
+      const added = addAttachment(
+        setPendingAttachments,
+        { id: newId('att'), source: 'camera', label: 'Camera Photo', dataUrl },
+        pendingAttachments,
+        setStatusNotice
+      );
+      if (!added) return;
+      stopCameraStream();
+      setStatusNotice({ type: 'success', text: 'Photo captured! Type your doubt and press Send.' });
+    } catch (error) {
+      setStatusNotice({ type: 'error', text: error instanceof Error ? error.message : 'Could not capture photo.' });
+    }
   };
 
-  const handleFileUpload = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleFileUpload = async (event) => {
+    const files = Array.from(event.target.files || []);
+    event.target.value = '';
+    if (files.length === 0 || isReplying) return;
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      setPendingAttachments((prev) => [
-        ...prev,
-        {
-          id: `att-${Date.now()}`,
+    const remaining = MAX_ATTACHMENTS - pendingAttachments.length;
+    if (remaining <= 0) {
+      setStatusNotice({ type: 'error', text: `Maximum ${MAX_ATTACHMENTS} images per message.` });
+      return;
+    }
+    if (files.length > remaining) {
+      setStatusNotice({ type: 'error', text: `Choose no more than ${remaining} additional image(s).` });
+      return;
+    }
+
+    try {
+      const processed = [];
+      for (const file of files) {
+        if (!['image/png', 'image/jpeg'].includes(file.type)) throw new Error('Only PNG + JPEG images are supported.');
+        if (file.size > MAX_IMAGE_BYTES) throw new Error(`Each image must be no more than ${MAX_IMAGE_BYTES} bytes.`);
+        const dataUrl = await imageBlobToDataUrl(file, file.type);
+        processed.push({
+          id: newId('att'),
           source: 'upload',
           label: file.name || 'Uploaded Photo',
-          dataUrl: String(reader.result),
-        },
-      ]);
-      setStatusNotice({
-        type: 'success',
-        text: `Attached "${file.name}". Ask your doubt below!`,
-      });
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+          dataUrl,
+        });
+      }
+
+      const incomingBytes = processed.reduce((sum, attachment) => sum + dataUrlByteLength(attachment.dataUrl), 0);
+      if (!hasImageCapacity(pendingAttachments, processed.length, incomingBytes)) {
+        setStatusNotice({ type: 'error', text: 'Image attachment count or total image size limit reached.' });
+        return;
+      }
+
+      setPendingAttachments((prev) => [...prev, ...processed]);
+      setStatusNotice({ type: 'success', text: `Attached ${processed.length} image(s). Ask your doubt below!` });
+    } catch (error) {
+      setStatusNotice({ type: 'error', text: error instanceof Error ? error.message : 'Could not read image.' });
+    }
   };
 
   const handleToggleScreenShare = async () => {
@@ -181,112 +333,171 @@ export default function ChatBotPanel({ isOpen, onClose }) {
       setStatusNotice({ type: 'info', text: 'Screen sharing stopped.' });
       return;
     }
-
+    if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+      setStatusNotice({ type: 'error', text: `Maximum ${MAX_ATTACHMENTS} images per message.` });
+      return;
+    }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-      setStatusNotice({
-        type: 'info',
-        text: 'Screen share is not supported in this browser context.',
-      });
+      setStatusNotice({ type: 'info', text: 'Screen share is not supported in this browser context.' });
       return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: false,
-      });
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       const [videoTrack] = stream.getVideoTracks();
-      if (videoTrack) {
-        videoTrack.onended = () => {
-          screenStreamRef.current = null;
-          setIsScreenSharing(false);
-        };
-      }
+      if (videoTrack) videoTrack.onended = () => stopScreenStream();
       screenStreamRef.current = stream;
       setIsScreenSharing(true);
-      setStatusNotice({
-        type: 'success',
-        text: 'Screen share active! Click "Snap Screen" to attach a frame to your doubt.',
-      });
+      setStatusNotice({ type: 'success', text: 'Screen share active! Click "Snap Screen" to attach a frame.' });
     } catch {
-      setStatusNotice({
-        type: 'info',
-        text: 'Screen share was cancelled or blocked by browser permissions.',
-      });
+      setStatusNotice({ type: 'info', text: 'Screen share was cancelled or blocked by browser permissions.' });
     }
   };
 
   const handleSnapScreen = () => {
     const video = screenVideoRef.current;
-    if (!video || video.videoWidth === 0) return;
+    if (!video || video.videoWidth === 0) {
+      setStatusNotice({ type: 'error', text: 'Screen image is not ready. Try again.' });
+      return;
+    }
 
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-    const dataUrl = canvas.toDataURL('image/png');
-    setPendingAttachments((prev) => [
-      ...prev,
-      {
-        id: `att-${Date.now()}`,
-        source: 'screen',
-        label: 'Screen Snapshot',
-        dataUrl,
-      },
-    ]);
-    setStatusNotice({
-      type: 'success',
-      text: 'Screen snapshot attached! Ask your question below.',
-    });
+    try {
+      const dataUrl = renderScaledCanvas(video, video.videoWidth, video.videoHeight);
+      const added = addAttachment(
+        setPendingAttachments,
+        { id: newId('att'), source: 'screen', label: 'Screen Snapshot', dataUrl },
+        pendingAttachments,
+        setStatusNotice
+      );
+      if (!added) return;
+      setStatusNotice({ type: 'success', text: 'Screen snapshot attached! Ask your question below.' });
+    } catch (error) {
+      setStatusNotice({ type: 'error', text: error instanceof Error ? error.message : 'Could not capture screen.' });
+    }
   };
 
   const handleRemoveAttachment = (id) => {
     setPendingAttachments((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const handleSendMessage = (e) => {
-    e.preventDefault();
-    const trimmed = inputText.trim();
-    if (!trimmed && pendingAttachments.length === 0) return;
+  const submitMessage = async (attempt, { appendUser = true, restoreAttachmentsOnFailure = true } = {}) => {
+    if (isReplying || replyAbortRef.current) return false;
 
-    const userMsg = {
-      id: `msg-${Date.now()}-u`,
-      sender: 'user',
-      text: trimmed || 'Please check this attached image.',
-      attachments: pendingAttachments,
-      timestamp: new Date().toISOString(),
-    };
-
-    const replyText = generateTutorReply({
-      text: trimmed,
-      attachments: pendingAttachments,
-    });
-
-    setMessages((prev) => [...prev, userMsg]);
-    setInputText('');
-    setPendingAttachments([]);
-    setStatusNotice(null);
+    const controller = new AbortController();
+    const requestId = ++replyGenerationRef.current;
+    replyAbortRef.current = controller;
     setIsReplying(true);
+    setStatusNotice(null);
+    setCanRetry(false);
 
-    setTimeout(() => {
+    if (appendUser) {
+      const userMsg = {
+        id: newId('msg-user'),
+        sender: 'user',
+        text: attempt.message || 'Please check this attached image.',
+        attachments: attempt.attachments,
+        timestamp: new Date().toISOString(),
+      };
+      setMessages((prev) => trimConversation([...prev, userMsg]));
+    }
+    setPendingAttachments([]);
+
+    try {
+      const result = await sendChatMessage(
+        {
+          message: attempt.message,
+          attachments: serializeAttachments(attempt.attachments),
+          history: attempt.history,
+        },
+        { signal: controller.signal }
+      );
+      if (requestId !== replyGenerationRef.current) return false;
+
       const botMsg = {
-        id: `msg-${Date.now()}-b`,
+        id: newId('msg-bot'),
         sender: 'bot',
-        text: replyText,
+        text: result.reply,
         attachments: [],
         timestamp: new Date().toISOString(),
       };
-      setMessages((prev) => [...prev, botMsg]);
-      setIsReplying(false);
-    }, 320);
+      setMessages((prev) => trimConversation([...prev, botMsg]));
+      failedAttemptRef.current = null;
+      setStatusNotice({ type: 'success', text: `Reply generated by ${result.provider || 'Gemini'}.` });
+      return true;
+    } catch (error) {
+      if (requestId !== replyGenerationRef.current) return false;
+      const text = error instanceof Error ? error.message : 'Chatbot request failed.';
+      const cancelled = error?.name === 'AbortError';
+
+      if (!cancelled) {
+        failedAttemptRef.current = attempt;
+        setCanRetry(true);
+        if (appendUser && restoreAttachmentsOnFailure) setPendingAttachments(attempt.attachments);
+        setMessages((prev) => trimConversation([...prev, {
+          id: newId('msg-error'),
+          sender: 'bot',
+          text: `Sorry, I couldn't process that. ${text}`,
+          attachments: [],
+          timestamp: new Date().toISOString(),
+          error: true,
+        }]));
+        setStatusNotice({ type: 'error', text });
+      }
+      return false;
+    } finally {
+      if (requestId === replyGenerationRef.current) {
+        replyAbortRef.current = null;
+        setIsReplying(false);
+      }
+    }
+  };
+
+  const handleSendMessage = async (event) => {
+    event.preventDefault();
+    if (isReplying || replyAbortRef.current) return;
+
+    const message = inputText.trim();
+    const attachments = [...pendingAttachments];
+    if (!message && attachments.length === 0) return;
+    if (message.length > MAX_MESSAGE_CHARS) {
+      setStatusNotice({ type: 'error', text: `Message must be ${MAX_MESSAGE_CHARS} characters or fewer.` });
+      return;
+    }
+
+    try {
+      const attempt = { message, attachments, history: buildProviderHistory(messages) };
+      setInputText('');
+      await submitMessage(attempt);
+    } catch (error) {
+      setStatusNotice({ type: 'error', text: error instanceof Error ? error.message : 'Could not prepare message.' });
+    }
+  };
+
+  const retryFailed = async () => {
+    const attempt = failedAttemptRef.current;
+    if (!attempt || isReplying) return;
+    failedAttemptRef.current = null;
+    setCanRetry(false);
+    await submitMessage(attempt, { appendUser: false, restoreAttachmentsOnFailure: false });
   };
 
   const handleClearChat = () => {
-    setMessages(INITIAL_MESSAGES);
+    cancelPendingReply();
+    stopCameraStream();
+    stopScreenStream();
+    setMessages(createInitialMessages());
     setPendingAttachments([]);
+    setInputText('');
     setStatusNotice(null);
+    setCanRetry(false);
+    failedAttemptRef.current = null;
+  };
+
+  const handleClosePanel = () => {
+    cancelPendingReply();
+    stopCameraStream();
+    stopScreenStream();
+    onClose();
   };
 
   if (!isOpen) return null;
@@ -295,6 +506,7 @@ export default function ChatBotPanel({ isOpen, onClose }) {
     <aside
       className="chatbot-panel"
       role="dialog"
+      aria-modal="true"
       aria-label="Mint Cat Doubt Chatbot"
     >
       {/* Panel Header */}
@@ -331,7 +543,7 @@ export default function ChatBotPanel({ isOpen, onClose }) {
           <button
             type="button"
             className="chatbot-icon-btn"
-            onClick={onClose}
+            onClick={handleClosePanel}
             title="Close chatbot panel"
             aria-label="Close chatbot panel"
           >
@@ -426,7 +638,7 @@ export default function ChatBotPanel({ isOpen, onClose }) {
           className={`chatbot-notice ${
             statusNotice.type === 'success' ? 'success' : 'info'
           }`}
-          role="status"
+          role={statusNotice.type === 'error' ? 'alert' : 'status'}
         >
           {statusNotice.type === 'success' ? (
             <CheckCircle2 size={15} />
@@ -434,6 +646,11 @@ export default function ChatBotPanel({ isOpen, onClose }) {
             <AlertCircle size={15} />
           )}
           <span>{statusNotice.text}</span>
+          {canRetry && (
+            <button type="button" className="text-link-btn" onClick={retryFailed}>
+              Retry
+            </button>
+          )}
         </div>
       )}
 
@@ -491,6 +708,7 @@ export default function ChatBotPanel({ isOpen, onClose }) {
             type="button"
             className="prompt-chip"
             onClick={() => setInputText(prompt)}
+            disabled={isReplying}
           >
             {prompt}
           </button>
@@ -519,6 +737,14 @@ export default function ChatBotPanel({ isOpen, onClose }) {
           ))}
         </div>
       )}
+
+      <p style={{ fontSize: 11.5, color: 'var(--text-secondary)', margin: '8px 0' }}>
+        PNG/JPEG images are sent to Gemini only when you press Send. Do not share
+        sensitive, confidential, personal, private, or copyrighted content.
+        Free-tier content + responses may improve Google products; human review
+        may be possible. Chat stays in browser memory. Clear Chat clears local
+        history but cannot erase content already sent to Gemini.
+      </p>
 
       {/* Composer Toolbar & Input */}
       <form className="chatbot-composer" onSubmit={handleSendMessage}>
@@ -557,8 +783,8 @@ export default function ChatBotPanel({ isOpen, onClose }) {
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*"
-            capture="environment"
+            accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+            multiple
             onChange={handleFileUpload}
             hidden
           />
@@ -570,13 +796,14 @@ export default function ChatBotPanel({ isOpen, onClose }) {
             className="chatbot-text-input"
             placeholder="Ask your doubt or describe the photo..."
             value={inputText}
+            maxLength={MAX_MESSAGE_CHARS}
             onChange={(e) => setInputText(e.target.value)}
           />
           <button
             type="submit"
             className="btn btn-accent chatbot-send-btn"
             aria-label="Send doubt"
-            disabled={!inputText.trim() && pendingAttachments.length === 0}
+            disabled={isReplying || (!inputText.trim() && pendingAttachments.length === 0)}
           >
             <Send size={16} />
           </button>

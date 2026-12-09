@@ -1,32 +1,194 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Plus, Trash2, CalendarClock, BookOpen } from 'lucide-react';
+import {
+  ArrowLeft,
+  Plus,
+  Trash2,
+  CalendarClock,
+  BookOpen,
+  Pencil,
+  Save,
+} from 'lucide-react';
 import PixelCat from '../components/PixelCat';
 import { formatEntryTimestamp } from '../utils/timeTheme';
 
 const TAGS = ['Pixel Art', 'Design', 'Idea', 'Daily'];
 
+function JournalEntryCard({ entry, onUpdateEntry, onDeleteEntry }) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [title, setTitle] = useState(entry.title);
+  const [content, setContent] = useState(entry.content);
+  const [tag, setTag] = useState(entry.tag || 'Pixel Art');
+  const [formError, setFormError] = useState('');
+
+  const titleInputId = `journal-edit-title-${entry.id}`;
+  const contentInputId = `journal-edit-content-${entry.id}`;
+
+  const startEditing = () => {
+    setTitle(entry.title);
+    setContent(entry.content);
+    setTag(entry.tag || 'Pixel Art');
+    setFormError('');
+    setIsEditing(true);
+  };
+
+  const cancelEditing = () => {
+    setFormError('');
+    setIsEditing(false);
+  };
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (!title.trim() && !content.trim()) {
+      setFormError('Add a title or note body.');
+      return;
+    }
+
+    setFormError('');
+    const saved = await onUpdateEntry(entry.id, {
+      title: title.trim(),
+      content: content.trim(),
+      tag,
+    });
+    if (saved) setIsEditing(false);
+  };
+
+  if (isEditing) {
+    return (
+      <article className="studio-card journal-entry-card">
+        <form onSubmit={handleSubmit}>
+          <div className="form-field">
+            <label htmlFor={titleInputId} className="form-label">
+              Entry Title
+            </label>
+            <input
+              id={titleInputId}
+              type="text"
+              className="form-input"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+            />
+          </div>
+
+          <div className="form-field">
+            <label htmlFor={contentInputId} className="form-label">
+              Notes
+            </label>
+            <textarea
+              id={contentInputId}
+              className="form-textarea"
+              value={content}
+              onChange={(event) => setContent(event.target.value)}
+            />
+          </div>
+
+          <div className="form-field">
+            <span className="form-label">Category</span>
+            <div className="tag-selector">
+              {TAGS.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => setTag(item)}
+                  className={`tag-chip ${tag === item ? 'selected' : ''}`}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {formError && <p role="alert">{formError}</p>}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <button type="button" className="btn btn-ghost" onClick={cancelEditing}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-accent">
+              <Save size={16} />
+              Save Changes
+            </button>
+          </div>
+        </form>
+      </article>
+    );
+  }
+
+  return (
+    <article className="studio-card journal-entry-card">
+      <div className="journal-entry-top">
+        <h4 className="journal-entry-title">{entry.title}</h4>
+        <span className="accent-badge">{entry.tag}</span>
+      </div>
+
+      <p className="journal-entry-body">{entry.content}</p>
+
+      <div className="journal-entry-meta">
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <CalendarClock size={14} className="accent-text" />
+          {formatEntryTimestamp(entry.createdAt)}
+        </span>
+
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <button
+            type="button"
+            className="text-link-btn"
+            onClick={startEditing}
+            aria-label={`Edit note ${entry.title}`}
+          >
+            <Pencil size={14} />
+            Edit
+          </button>
+          <button
+            type="button"
+            className="delete-entry-btn"
+            onClick={() => onDeleteEntry(entry.id)}
+            aria-label={`Delete note ${entry.title}`}
+          >
+            <Trash2 size={14} />
+            Delete
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
 export default function JournalPage({
   entries,
   onAddEntry,
+  onUpdateEntry,
   onDeleteEntry,
   onNavigateHome,
 }) {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [tag, setTag] = useState('Pixel Art');
+  const [formError, setFormError] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!title.trim() && !content.trim()) return;
+    if (!title.trim() && !content.trim()) {
+      setFormError('Add a title or note body.');
+      return;
+    }
 
-    onAddEntry({
-      title: title.trim() || 'Untitled Pixel Note',
-      content: content.trim() || title.trim(),
+    setFormError('');
+    const saved = await onAddEntry({
+      title: title.trim(),
+      content: content.trim(),
       tag,
     });
 
-    setTitle('');
-    setContent('');
+    if (saved) {
+      setTitle('');
+      setContent('');
+    }
   };
 
   return (
@@ -84,7 +246,6 @@ export default function JournalPage({
                 placeholder="Write your thoughts..."
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
-                required
               />
             </div>
 
@@ -103,6 +264,12 @@ export default function JournalPage({
                 ))}
               </div>
             </div>
+
+            {formError && (
+              <p role="alert" style={{ color: 'var(--text-primary)', marginTop: 0 }}>
+                {formError}
+              </p>
+            )}
 
             <button
               type="submit"
@@ -126,7 +293,7 @@ export default function JournalPage({
             </h3>
             <span className="accent-badge">
               <BookOpen size={12} />
-              Frontend State
+              Database Persistence
             </span>
           </div>
 
@@ -140,37 +307,12 @@ export default function JournalPage({
             </div>
           ) : (
             entries.map((entry) => (
-              <article key={entry.id} className="studio-card journal-entry-card">
-                <div className="journal-entry-top">
-                  <h4 className="journal-entry-title">{entry.title}</h4>
-                  <span className="accent-badge">{entry.tag}</span>
-                </div>
-
-                <p className="journal-entry-body">{entry.content}</p>
-
-                <div className="journal-entry-meta">
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                    }}
-                  >
-                    <CalendarClock size={14} className="accent-text" />
-                    {formatEntryTimestamp(entry.createdAt)}
-                  </span>
-
-                  <button
-                    type="button"
-                    className="delete-entry-btn"
-                    onClick={() => onDeleteEntry(entry.id)}
-                    aria-label={`Delete note ${entry.title}`}
-                  >
-                    <Trash2 size={14} />
-                    Delete
-                  </button>
-                </div>
-              </article>
+              <JournalEntryCard
+                key={entry.id}
+                entry={entry}
+                onUpdateEntry={onUpdateEntry}
+                onDeleteEntry={onDeleteEntry}
+              />
             ))
           )}
         </section>
